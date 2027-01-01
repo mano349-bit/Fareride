@@ -65,7 +65,7 @@ export function chatJobs(rides, identity) {
     : available.slice(0, 1);
 }
 
-export function chatJobLabel(ride) {
+export function chatJobLabel(ride, t = value => value) {
   const fullId = String(ride.id ?? '');
   const page = globalThis.location?.pathname ?? '';
 
@@ -74,9 +74,9 @@ export function chatJobLabel(ride) {
     : fullId;
 
   return [
-    `${ride.pickup || 'Pickup'} → ${ride.dropoff || 'Destination'}`,
-    ride.riderName || 'Rider',
-    ride.status,
+    `${ride.pickup || t('Pickup')} → ${ride.dropoff || t('Destination')}`,
+    ride.riderName || t('Rider'),
+    t(ride.status),
     displayedId
   ].join(' · ');
 }
@@ -104,3 +104,4 @@ export function nextChatSelection(jobs, selected, identity) {
   if (identity?.role === 'admin' && jobs.some(job => job.id === selected)) return selected;
   return jobs[0]?.id || '';
 }
+
