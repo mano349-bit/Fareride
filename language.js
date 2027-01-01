@@ -28,7 +28,7 @@ export function setLanguage(value) {
 // Only capture initial application markup; never send page contents or user data to a translator.
 export function mountLanguagePicker() {
   if (document.querySelector('#fareLanguagePicker')) return;
-  const dynamicSelector = '#estimateBtn,#requestBtn,#serviceNote,#mileage,#fare,#duration,#msg,#driverControlsStatus,#driverMsg,.rideAction,.driver-empty-jobs,#requestList strong,#tripStage,#cancelTrip,#tripCallDriver,#tripWhatsAppDriver,#tripActionMessage,#liveMapStatus,#locationStatus,#loginButton';
+  const dynamicSelector = '#estimateBtn,#requestBtn,#serviceNote,#mileage,#fare,#duration,#msg,.login-card #message,#driverControlsStatus,#driverMsg,.rideAction,.driver-empty-jobs,#requestList strong,#tripStage,#cancelTrip,#tripCallDriver,#tripWhatsAppDriver,#tripActionMessage,#liveMapStatus,#locationStatus,#loginButton';
   const original = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
@@ -61,16 +61,22 @@ export function mountLanguagePicker() {
   const title = document.title;
   const label = document.createElement('label');
   label.id = 'fareLanguagePicker';
-  label.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;padding:8px;flex-wrap:wrap;color:inherit;';
+  label.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;padding:4px;flex-wrap:wrap;color:inherit;flex:1 0 100%;box-sizing:border-box;max-width:100%;font-size:17px;';
   const caption = document.createElement('span');
   const select = document.createElement('select');
-  select.style.cssText = 'font:inherit;width:auto;min-width:120px;max-width:100%;';
+  select.style.cssText = 'font:inherit;width:auto;min-width:120px;max-width:100%;min-height:44px;padding:6px 12px;color:#0753b8;background:white;border:1px solid #aac4e9;border-radius:10px;';
   for (const [value,name] of [['en','English'],['es','Español'],['pt','Português']]) {
     const option = document.createElement('option'); option.value=value; option.textContent=name; select.append(option);
   }
   label.append(caption,select);
-  const container = document.querySelector('header,.home-header,.login-card,.app-content-frame') || document.body;
-  if (container === document.body) container.prepend(label); else container.append(label);
+  const container = document.querySelector('header,.home-header,.login-card') ||
+    document.querySelector('.app-content-frame') || document.body;
+  if (container.matches('header,.home-header')) {
+    container.style.flexWrap = 'wrap';
+    container.append(label);
+  } else {
+    container.prepend(label);
+  }
   function apply() {
     document.documentElement.lang = language;
     document.title = translate(title);
