@@ -28,7 +28,7 @@ export function setLanguage(value) {
 // Only capture initial application markup; never send page contents or user data to a translator.
 export function mountLanguagePicker() {
   if (document.querySelector('#fareLanguagePicker')) return;
-  const dynamicSelector = '#estimateBtn,#requestBtn,#serviceNote,#mileage,#fare,#duration,#msg,.login-card #message,#driverControlsStatus,#driverMsg,.rideAction,.driver-empty-jobs,#requestList strong,#tripStage,#cancelTrip,#tripCallDriver,#tripWhatsAppDriver,#tripActionMessage,#liveMapStatus,#locationStatus,#loginButton';
+  const dynamicSelector = '#estimateBtn,#requestBtn,#serviceNote,#mileage,#fare,#duration,#msg,.pin-status,.login-card #message,#driverControlsStatus,#driverMsg,.rideAction,.driver-empty-jobs,#requestList strong,#tripStage,#cancelTrip,#tripCallDriver,#tripWhatsAppDriver,#tripActionMessage,#liveMapStatus,#locationStatus,#loginButton';
   const original = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {

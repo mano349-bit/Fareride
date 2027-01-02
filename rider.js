@@ -1,3 +1,4 @@
+import {parseUruguayAddress, lookupUruguayAddress, uyPoint} from './rider-address.js';
 import {liveSnapshot} from './live-firestore.js?v=20261013-live-sync';
 import {createVehiclePicker} from './vehicle-picker.js?v=20261013-regular-vehicles';
 import {TOW_PRICING, calculateTowFare} from './tow-pricing.js?v=20261125-admin-tow';
@@ -122,7 +123,24 @@ function updateService() {
     : specialty ? 'Heavy vehicles and recovery require a provider quote before dispatch.' : 'Standard towing estimates use the current FareRide hookup and loaded-mile rates. Travel to pickup is not included; confirm the final price with the tow driver.';
   invalidateEstimate();
 }
-$('rideForm').addEventListener('input', event => { invalidateEstimate(); });
+const addressPins = new Map();
+const resolvedStops = new Map();
+function clearPin(id) {
+  const pin = addressPins.get(id);
+  if (!pin) return;
+  pin.map.remove();
+  addressPins.delete(id);
+  $(id + 'Pin').hidden = true;
+}
+$('rideForm').addEventListener('input', event => {
+  const id = event?.target?.id;
+  if (id === 'pickup' || id === 'dropoff') {
+    clearPin(id);
+    resolvedStops.delete(id);
+    $('msg').textContent = '';
+  }
+  invalidateEstimate();
+});
 document.querySelectorAll('[name="serviceType"]').forEach(input => input.addEventListener('change', updateService));
 updateService();
 $('towVehicleClass')?.addEventListener('change', updateService);
@@ -312,7 +330,98 @@ function checkLocalRideStatus() {
 }
 
 
+// Keep map selections separate from the original address text and from live GPS.
+function offerPin(id, address, {center, zoom = 16}) {
+  if (!window.L) throw Error('Check the street, house number and city, then try again.');
+  const panel = $(id + 'Pin');
+  if (addressPins.get(id)?.address === address) return panel;
+  clearPin(id);
+  panel.hidden = false;
+  const container = panel.querySelector('.pin-map');
+  const status = panel.querySelector('.pin-status');
+  status.textContent = '';
+  const map = window.L.map(container);
+  if (center) map.setView([center.lat, center.lon], zoom);
+  else map.fitBounds([[-35.1,-58.6],[-30,-53]]);
+  window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom:19, attribution:'© OpenStreetMap contributors'
+  }).addTo(map);
+  const pin = {address, map, point:null};
+  addressPins.set(id, pin);
+  let marker;
+  function mark({lat,lng}) {
+    if (map.getZoom() < 15) {
+      status.textContent = $('msg').textContent = 'Zoom in closer before placing the pin.';
+      map.setView([lat,lng], Math.min(15, map.getZoom() + 3));
+      return;
+    }
+    if (!uyPoint(lat, lng)) {
+      status.textContent = $('msg').textContent = 'Choose a point in Uruguay.';
+      return;
+    }
+    if (marker) marker.setLatLng([lat,lng]);
+    else marker = window.L.marker([lat,lng]).addTo(map);
+    status.textContent = 'Location marked.';
+    pin.point = {lat, lon:lng};
+    invalidateEstimate();
+    $('msg').textContent = [...addressPins.values()].some(item => !item.point)
+      ? 'Check the address or place a pin on each map above, then calculate again.'
+      : 'Location marked. Calculate again.';
+  }
+  map.on('click', e => mark(e.latlng));
+  container.onkeydown = event => {
+    if (event.key !== 'Enter' || event.target !== container) return;
+    event.preventDefault();
+    mark(map.getCenter());
+  };
+  return panel;
+}
+
+// Space out street searches on the shared public map service, even when
+// pickup and destination are being looked up together.
+let nextStreetSearch = 0;
+async function fetchStreetJson(url, signal, timeout) {
+  if (url.hostname === 'nominatim.openstreetmap.org') {
+    while (nextStreetSearch > Date.now()) {
+      if (signal?.aborted) throw Error('Calculation cancelled.');
+      await new Promise(resolve => {
+        const finish = () => {
+          signal?.removeEventListener('abort', finish);
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, nextStreetSearch - Date.now());
+        signal?.addEventListener('abort', finish, {once:true});
+      });
+    }
+    if (signal?.aborted) throw Error('Calculation cancelled.');
+    nextStreetSearch = Date.now() + 1100;
+  }
+  return fetchMapJson(url, signal, timeout);
+}
+
+async function resolveStop(id, address, signal) {
+  const pin = addressPins.get(id);
+  if (pin?.address === address && pin.point) return pin.point;
+  // Keep only the two current results in memory while changing ride type
+  // or confirming the other stop. An edit clears the corresponding result.
+  const resolved = resolvedStops.get(id);
+  if (resolved?.address === address) return resolved.point;
+  const point = await geocode(address, signal);
+  if (!signal.aborted && !point.needsPin) {
+    clearPin(id);
+    resolvedStops.set(id, {address, point});
+  }
+  return point;
+}
+
 async function geocode(address, signal) {
+  // Pasted map labels can span several lines. Normalize only the query.
+  address = address.trim().replace(/[\r\n]+/g, ', ').replace(/\s+/g, ' ').replace(/(?:, *)+/g, ', ');
+  if (address.includes(',') && /\d/.test(address)) {
+    const parts = parseUruguayAddress(address);
+    if (parts) return lookupUruguayAddress(parts, fetchStreetJson, signal);
+  }
   const airportAliases={lga:'LaGuardia Airport, Queens, New York, United States',jfk:'John F. Kennedy International Airport, Queens, New York, United States'};
   const airport=airportAliases[address.trim().toLowerCase()];
   const zipCode = address.trim().match(/^(\d{5})(?:-\d{4})?$/)?.[1];
@@ -527,11 +636,22 @@ async function calculateEstimate() {
     $('msg').textContent = 'Looking up pickup and destination…';
     const [from, to] =
       await Promise.all([
-        geocode(pickup, requests.signal),
-        geocode(dropoff, requests.signal)
+        resolveStop('pickup', pickup, requests.signal),
+        resolveStop('dropoff', dropoff, requests.signal)
       ]);
 
     if (version !== estimateVersion) return;
+    if (from.needsPin || to.needsPin) {
+      let firstPanel;
+      if (from.needsPin) firstPanel = offerPin('pickup', pickup, from);
+      if (to.needsPin) {
+        const panel = offerPin('dropoff', dropoff, to);
+        firstPanel ??= panel;
+      }
+      $('msg').textContent = 'Check the address or place a pin on each map above, then calculate again.';
+      firstPanel.scrollIntoView({block:'center'});
+      return;
+    }
     $('msg').textContent = 'Calculating driving route…';
     const route = await getRoute(from, to, requests, () => {
       if (version === estimateVersion) $('msg').textContent = 'Trying a backup route service…';

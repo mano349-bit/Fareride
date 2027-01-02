@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import * as addressLookup from './rider-address.js';
 function harness(){
  const elements=new Map(),events=new Map(),requests=[],saved=new Map();let routeResponse=null,profileWait=null;
  const element=id=>{
@@ -11,6 +12,7 @@ function harness(){
  element('pickup').value='lga';element('dropoff').value='jfk';element('rideType').value='economy';
  let rates=null;
  const context=vm.createContext({
+  ...addressLookup,
   console,URL,Number,Intl,Math,Date,JSON,Map,crypto:{randomUUID:()=> 'new-job'},setTimeout,clearTimeout,AbortController,
   auth:{currentUser:{uid:'r'}},db:{},getDocFromServer:async()=>({exists:()=>rates!==null,data:()=>rates}),doc:(_db,collection,id)=>({collection,id}),setDoc:async()=>{},getDoc:()=>profileWait||Promise.resolve({exists:()=>true,data:()=>({fullName:'Rider'})}),
   localStorage:{getItem:key=>saved.get(key)||null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
@@ -256,4 +258,102 @@ test('the primary can still win while the backup is pending', async t => {
   assert.equal(backup.aborted, true);
   assert.equal(h.element('mileage').textContent, '8.00 miles');
   assert.equal(h.element('requestBtn').disabled, false);
+});
+
+test('full addresses survive multiline paste, calculation and a simulated booking in both directions', async () => {
+  const pickup = '1200 Calle Norte,\nPrueba, Departamento de Canelones,\n15900 Uruguay';
+  const dropoff = 'Ejemplo 123, Montevideo, Montevideo Department 11000';
+  const places = {
+    'Calle Norte 1200': ['Norte',1200,'Prueba','Canelones',-34.7,-56.21],
+    'Ejemplo 123': ['Ejemplo',123,'Montevideo','Montevideo',-34.9,-56.2]
+  };
+  for (const reverse of [false,true]) {
+    const h = harness();
+    const start = reverse ? dropoff : pickup, end = reverse ? pickup : dropoff;
+    h.element('pickup').value = start;
+    h.element('dropoff').value = end;
+    let job, route;
+    h.context.setDoc = async (_,ride) => { job = ride; };
+    h.context.fetch = async resource => {
+      const u = new URL(resource);
+      if (u.hostname === 'direcciones.ide.uy') {
+        const [street,n,city,department,y,x] = places[u.searchParams.get('calle')];
+        assert.equal(u.searchParams.get('localidad'), city);
+        assert.equal(u.searchParams.get('departamento'), department);
+        return {ok:true, json:async () => [{
+          puntoX:x, puntoY:y, idTipoClasificacion:1,
+          direccion:{calle:{nombre_normalizado:street},numero:{nro_puerta:n},
+            localidad:{nombre_normalizado:city},departamento:{nombre_normalizado:department}}
+        }]};
+      }
+      route = u;
+      return routeResult();
+    };
+    await h.calculate();
+    assert.equal(h.element('requestBtn').disabled, false);
+    assert.equal(route.hostname, 'router.project-osrm.org');
+    assert(route.pathname.endsWith(reverse ? '-56.2,-34.9;-56.21,-34.7' : '-56.21,-34.7;-56.2,-34.9'));
+    await h.element('rideForm').onsubmit({preventDefault(){}});
+    assert.equal(job.pickup, start);
+    assert.equal(job.dropoff, end);
+    assert.equal(job.pickupLocation.lng, reverse ? -56.2 : -56.21);
+    assert.equal(job.dropoffLocation.lat, reverse ? -34.7 : -34.9);
+  }
+});
+
+function pinHarness() {
+  const h = harness();
+  const container = {}, status = {};
+  const panel = h.element('dropoffPin');
+  panel.querySelector = q => q === '.pin-map' ? container : status;
+  panel.scrollIntoView = () => {};
+  const map = {
+    zoom:16, getZoom(){return this.zoom;}, setView(_,zoom){this.zoom=zoom;},
+    on(type,handler){this[type]=handler;},remove(){this.removed=true;}
+  };
+  h.context.window.L = {
+    map:() => map, tileLayer:() => ({addTo(){}}), marker:() => ({addTo:() => ({setLatLng(){}})})
+  };
+  h.element('dropoff').value = 'Ejemplo 123, Montevideo, Montevideo Department 11000';
+  h.context.lookupUruguayAddress = async () => ({needsPin:true, center:{lat:-34.91,lon:-56.24}});
+  return {h,map,panel};
+}
+
+test('unverified doors block routing until a deliberate pin, and editing the address clears the pin', async () => {
+  const {h,map,panel} = pinHarness();
+  await h.calculate();
+  assert.equal(panel.hidden, false);
+  assert.equal(h.element('requestBtn').disabled, true);
+  assert(!h.requests.some(url => url.includes('/route/')));
+  map.click({latlng:{lat:40, lng:-73}});
+  assert.match(h.element('msg').textContent,/Uruguay/);
+  map.click({latlng:{lat:-34.90, lng:-56.20}});
+  await h.calculate();
+  assert.equal(h.state('estimate.dropoffLocation.lng'), -56.2);
+  assert.equal(h.element('requestBtn').disabled, false);
+  h.element('dropoff').value = 'New address';
+  h.element('rideForm').handlers.input({target:h.element('dropoff')});
+  assert.equal(h.element('requestBtn').disabled, true);
+  assert.equal(panel.hidden, true);
+  assert.equal(map.removed, true);
+  assert.equal(h.state('addressPins.size'), 0);
+});
+
+test('a successful retry removes an unresolved pin prompt', async () => {
+  const {h,map,panel} = pinHarness();
+  await h.calculate();
+  h.context.lookupUruguayAddress = async () => ({lat:-34.92,lon:-56.2});
+  await h.calculate();
+  assert.equal(h.element('requestBtn').disabled, false);
+  assert.equal(panel.hidden, true);
+  assert.equal(map.removed, true);
+});
+
+test('pasted international addresses retain their country and never trigger a standalone ZIP lookup', async () => {
+  const h = harness();
+  const query = '15 Rue Exemple, Paris, 75001 France';
+  await h.context.geocode('15 Rue Exemple\nParis\n75001 France');
+  const url = new URL(h.requests[0]);
+  assert.equal(url.searchParams.get('q'), query);
+  assert.equal(url.searchParams.has('countrycodes'), false);
 });

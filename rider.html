@@ -440,6 +440,22 @@ main .rider-emergency-card {
   min-width:0;
   max-width:100%;
 }
+#rideForm textarea.address {
+  border:1px solid #9cb4ca;
+  border-radius:10px;
+  padding:10px 12px;
+  font-size:18px;
+  line-height:1.35;
+  min-height:3.9em;
+  resize:vertical;
+  field-sizing:content;
+  overflow-wrap:anywhere;
+}
+#rideForm textarea.address:focus { outline:2px solid #075fd8; outline-offset:2px; }
+.address-pin { margin-bottom:16px; }
+.address-pin p { margin:5px 0; font-size:17px; color:#174477; }
+.address-pin .pin-map { height:260px; border:1px solid #9cb4ca; border-radius:10px; }
+.address-credit { margin:6px 0; color:#475569; font-size:14px; }
 #rideForm :is(#pickup, #dropoff)::placeholder,
 .rider-feedback input::placeholder {
   color:#075fd8;
@@ -556,19 +572,26 @@ main .rider-feedback button {
 
   <label>
     Pickup
-    <input
-      id="pickup"
-      required
-      placeholder="Pickup address or US ZIP, e.g. 10001">
+    <textarea id="pickup" class="address" rows="2" required spellcheck="false"
+      autocomplete="section-pickup street-address" placeholder="Full pickup address or US ZIP"></textarea>
   </label>
+  <div class="address-pin" id="pickupPin" hidden>
+    <p>Zoom in and tap the exact pickup point. You can also press Enter at the map center.</p>
+    <div class="pin-map" aria-label="Pickup map"></div>
+    <p class="pin-status" role="status"></p>
+  </div>
 
   <label>
     Destination
-    <input
-      id="dropoff"
-      required
-      placeholder="Destination address or US ZIP, e.g. 11201">
+    <textarea id="dropoff" class="address" rows="2" required spellcheck="false"
+      autocomplete="section-destination street-address" placeholder="Full destination address or US ZIP"></textarea>
   </label>
+  <div class="address-pin" id="dropoffPin" hidden>
+    <p>Zoom in and tap the exact destination. You can also press Enter at the map center.</p>
+    <div class="pin-map" aria-label="Destination map"></div>
+    <p class="pin-status" role="status"></p>
+  </div>
+  <p class="address-credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · <a href="https://direcciones.ide.uy/" target="_blank" rel="noopener noreferrer">IDE Uruguay</a></p>
 
   <div id="riderMapSlot" aria-label="Rider map"></div>
 
@@ -829,7 +852,7 @@ main .rider-feedback button {
   const warning = setTimeout(() => {
     if (loading) message.textContent = 'Calculator is taking longer to load. Check your connection or refresh the page.';
   }, 12000);
-  import('./rider.js?v=20270102-route-timeout').then(() => {
+  import('./rider.js?v=20270102-full-address').then(() => {
     loading = false;
     clearTimeout(warning);
     if (message.textContent.startsWith('Loading FareRide calculator') || message.textContent.startsWith('Calculator is taking longer')) message.textContent = '';
