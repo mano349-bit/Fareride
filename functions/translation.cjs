@@ -1,4 +1,4 @@
-const LANGUAGES = ['en', 'es', 'pt'];
+const LANGUAGES = ['en', 'es', 'pt', 'he', 'fr', 'ru', 'ar'];
 
 function validText(text) {
   return typeof text === 'string' && Boolean(text.trim()) && text.length <= 2000;
@@ -29,7 +29,7 @@ async function translateMessage(text, translate) {
     if (item.status !== 'fulfilled') continue;
     const {language, text, source} = item.value;
     translations[language] = text;
-    if (source) sources.push(source);
+    if (source) sources.push(source === 'iw' ? 'he' : source);
   }
   const sourceLanguage = sources.length && sources.every(s => s === sources[0]) ? sources[0] : null;
   return {translations, sourceLanguage, translationStatus: Object.keys(translations).length === LANGUAGES.length ? 'complete' : 'failed'};
