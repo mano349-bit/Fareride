@@ -1,9 +1,11 @@
 import {strings} from './language-strings.js';
-export const LANGUAGES = Object.freeze(['en','es','pt']);
+export const LANGUAGES = Object.freeze(['en','es','pt','he','fr','ru','ar']);
 export function normalizeLanguage(value) {
-  const code = String(value || '').toLowerCase().split(/[-_]/)[0];
+  let code = String(value || '').toLowerCase().split(/[-_]/)[0];
+  if (code === 'iw') code = 'he';
   return LANGUAGES.includes(code) ? code : 'en';
 }
+export function languageDirection(value) {return ['he','ar'].includes(normalizeLanguage(value)) ? 'rtl' : 'ltr';}
 export function languageScope(path = globalThis.location?.pathname || '') {
   const name = path.split('/').filter(Boolean).pop() || '';
   if (/^driver(?:[-.]|$)/.test(name)) return 'driver';
@@ -22,7 +24,7 @@ export function translate(text, locale = language) {
 export function setLanguage(value) {
   language = normalizeLanguage(value);
   try {globalThis.localStorage?.setItem(key, language);} catch {}
-  if (typeof document !== 'undefined') document.documentElement.lang = language;
+  if (typeof document !== 'undefined') {document.documentElement.lang = language; document.documentElement.dir = languageDirection(language);}
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('fareride-language-change'));
 }
 // Only capture initial application markup; never send page contents or user data to a translator.
@@ -65,7 +67,7 @@ export function mountLanguagePicker() {
   const caption = document.createElement('span');
   const select = document.createElement('select');
   select.style.cssText = 'font:inherit;width:auto;min-width:120px;max-width:100%;min-height:44px;padding:6px 12px;color:#0753b8;background:white;border:1px solid #aac4e9;border-radius:10px;';
-  for (const [value,name] of [['en','English'],['es','Español'],['pt','Português']]) {
+  for (const [value,name] of [['en','English'],['es','Español'],['pt','Português'],['he','עברית'],['fr','Français'],['ru','Русский'],['ar','العربية']]) {
     const option = document.createElement('option'); option.value=value; option.textContent=name; select.append(option);
   }
   label.append(caption,select);
@@ -79,6 +81,7 @@ export function mountLanguagePicker() {
   }
   function apply() {
     document.documentElement.lang = language;
+    document.documentElement.dir = languageDirection(language);
     document.title = translate(title);
     caption.textContent = translate('Language');
     select.value = language;
