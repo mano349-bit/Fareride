@@ -556,11 +556,15 @@ main .rider-feedback button {
   </div>
 
   <label>
+    Country / territory
+    <select id="addressCountry"></select>
+  </label>
+  <label>
     Pickup
     <input
       id="pickup"
       required
-      placeholder="Pickup address or US ZIP, e.g. 10001">
+      placeholder="Pickup address, city or postal code">
   </label>
 
   <label>
@@ -568,7 +572,7 @@ main .rider-feedback button {
     <input
       id="dropoff"
       required
-      placeholder="Destination address or US ZIP, e.g. 11201">
+      placeholder="Destination address, city or postal code">
   </label>
 
   <div id="riderMapSlot" aria-label="Rider map"></div>
@@ -586,6 +590,11 @@ main .rider-feedback button {
     Calculate mileage &amp; fare
   </button>
 
+  <section id="matchedAddresses" hidden aria-live="polite">
+    <p>Confirm the matched pickup and destination before requesting.</p>
+    <p><b>Pickup:</b> <span id="matchedPickup" dir="auto"></span></p>
+    <p><b>Destination:</b> <span id="matchedDropoff" dir="auto"></span></p>
+  </section>
   <button id="requestBtn" type="submit" disabled>
     Request FareRide
   </button>
@@ -827,7 +836,7 @@ main .rider-feedback button {
 
 <script
   type="module"
-  src="rider.js?v=20261125-admin-tow">
+  src="rider.js?v=20270102-international">
 </script>
 
 <script type="module">
