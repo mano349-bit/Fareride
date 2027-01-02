@@ -99,9 +99,19 @@ function details() {
     packageDescription: $('packageDescription').value, recipientName: $('recipientName').value
   });
 }
+function estimateButtonLabel() {
+  const type = selectedService();
+  if (type === 'tow' && $('towVehicleClass')?.value === 'specialty') return 'Review quote request';
+  return type === 'tow' ? 'Calculate towing mileage & fare' : 'Calculate mileage & fare';
+}
+function setEstimateBusy(busy) {
+  estimateInProgress = busy;
+  $('estimateBtn').disabled = busy;
+  $('estimateBtn').textContent = busy ? 'Calculating…' : estimateButtonLabel();
+}
 function invalidateEstimate() {
   bookingDraft = true;
-  estimateInProgress = false;
+  setEstimateBusy(false);
   estimateVersion++;
   estimate = null;
   $('summary').hidden = true;
@@ -118,7 +128,6 @@ function updateService() {
   $('towIssue').required = type === 'tow';
   for (const id of ['packageDescription', 'recipientName']) $(id).required = type === 'messenger';
   const specialty = type === 'tow' && $('towVehicleClass')?.value === 'specialty';
-  $('estimateBtn').textContent = specialty ? 'Review quote request' : type === 'tow' ? 'Calculate towing mileage & fare' : 'Calculate mileage & fare';
   $('requestBtn').textContent = specialty ? 'Request towing quote' : SERVICES[type].action;
   $('serviceNote').textContent = type !== 'tow' ? 'Choose your service and calculate an estimate. Bike delivery costs 15% less than Economy sedan rates.'
     : specialty ? 'Heavy vehicles and recovery require a provider quote before dispatch.' : 'Standard towing estimates use the current FareRide hookup and loaded-mile rates. Travel to pickup is not included; confirm the final price with the tow driver.';
@@ -130,7 +139,14 @@ updateService();
 $('towVehicleClass')?.addEventListener('change', updateService);
 
 async function getSettings() {
-  const snapshot = await getDocFromServer(doc(db, 'pricing', 'current'));
+  let timer;
+  let snapshot;
+  try {
+    snapshot = await Promise.race([
+      getDocFromServer(doc(db, 'pricing', 'current')),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('FareRide pricing timed out. Check your connection and try Calculate again.')), 12000); })
+    ]);
+  } finally { clearTimeout(timer); }
   if (!snapshot.exists()) return {...DEFAULTS};
   const rates = {...DEFAULTS,...snapshot.data()};
   const limits = {baseFare:[0,10000],perMile:[0,1000],comfortMultiplier:[1,10],xlMultiplier:[1,10],driverSharePercent:[0,100],towHookup:[0,10000],towLoadedMile:[0,1000],towDeadheadMile:[0,1000]};
@@ -435,6 +451,8 @@ async function calculateEstimate() {
   const serviceType = selectedService();
   const selectedRideType = $('rideType').value;
   if (serviceType === 'tow' && $('towVehicleClass')?.value === 'specialty') {
+    setEstimateBusy(true);
+    $('msg').textContent = 'Checking FareRide pricing…';
     try {
       const settings = await getSettings();
       if (version !== estimateVersion) return;
@@ -448,7 +466,11 @@ async function calculateEstimate() {
       $('duration').textContent = 'Confirmed by provider';
       $('msg').textContent = 'Details ready. Send your quote request.';
       updateRequestButton();
-    } catch (error) { $('msg').textContent = error.message; }
+    } catch (error) {
+      if (version === estimateVersion) $('msg').textContent = error.message;
+    } finally {
+      if (version === estimateVersion) setEstimateBusy(false);
+    }
     return;
   }
 
@@ -472,9 +494,8 @@ async function calculateEstimate() {
     return;
   }
 
-  estimateInProgress = true;
-  $('msg').textContent =
-    'Calculating route...';
+  setEstimateBusy(true);
+  $('msg').textContent = 'Checking FareRide pricing…';
 
   $('requestBtn').disabled =
     true;
@@ -483,12 +504,15 @@ async function calculateEstimate() {
 
     const settings = await getSettings();
     if (version !== estimateVersion) return;
+    $('msg').textContent = 'Looking up pickup and destination…';
     const [from, to] =
       await Promise.all([
         geocode(pickup),
         geocode(dropoff)
       ]);
 
+    if (version !== estimateVersion) return;
+    $('msg').textContent = 'Calculating driving route…';
     const route =
       await getRoute(
         from,
@@ -555,17 +579,17 @@ async function calculateEstimate() {
         ? 'ZIP-area estimate ready. Use street addresses for an exact pickup and destination.'
         : serviceType === 'tow' ? 'Tow estimate ready. Confirm the final price with the tow driver before towing.' : 'Estimate ready.';
 
-    estimateInProgress = false;
+    setEstimateBusy(false);
     updateRequestButton();
 
   } catch (error) {
 
     if (version !== estimateVersion) return;
-    estimateInProgress = false;
+    setEstimateBusy(false);
     console.error(error);
 
     $('msg').textContent =
-      error.message;
+      error.message || 'Calculation failed. Please try again.';
 
     $('requestBtn').disabled =
       true;
@@ -794,4 +818,5 @@ window.addEventListener('fareride-ride-restored',event=>{
 });
 
 window.addEventListener('fareride-clear-trip',()=>{activeRide=null;updateRequestButton();});
+
 

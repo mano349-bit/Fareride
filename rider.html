@@ -24,7 +24,7 @@
   text-align:center;
 }
 .booking-heading h2,
-.booking-heading #msg {
+#msg {
   margin:0;
   padding:8px 12px;
   border:1px solid #1677ff;
@@ -552,7 +552,6 @@ main .rider-feedback button {
 
   <div class="booking-heading">
     <h2>Where are you going?</h2>
-    <div id="msg" role="status" aria-live="polite"></div>
   </div>
 
   <label>
@@ -582,9 +581,10 @@ main .rider-feedback button {
     </select>
   </label>
 
-  <button id="estimateBtn" type="button">
-    Calculate mileage &amp; fare
+  <button id="estimateBtn" type="button" disabled>
+    Loading calculator…
   </button>
+  <div id="msg" role="status" aria-live="polite">Loading FareRide calculator…</div>
 
   <button id="requestBtn" type="submit" disabled>
     Request FareRide
@@ -821,13 +821,32 @@ main .rider-feedback button {
 </main>
 </div>
 
-<script
-  src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js?v=20261008-session2">
+<script>
+(() => {
+  const button = document.getElementById('estimateBtn');
+  const message = document.getElementById('msg');
+  let loading = true;
+  const warning = setTimeout(() => {
+    if (loading) message.textContent = 'Calculator is taking longer to load. Check your connection or refresh the page.';
+  }, 12000);
+  import('./rider.js?v=20270102-calculator-ready').then(() => {
+    loading = false;
+    clearTimeout(warning);
+    if (message.textContent.startsWith('Loading FareRide calculator') || message.textContent.startsWith('Calculator is taking longer')) message.textContent = '';
+  }).catch(error => {
+    loading = false;
+    clearTimeout(warning);
+    console.error('FareRide calculator startup failed:', error);
+    message.textContent = 'Calculator could not load. Reload the page and check your connection.';
+    button.textContent = 'Reload calculator';
+    button.disabled = false;
+    button.onclick = () => location.reload();
+  });
+})();
 </script>
 
-<script
-  type="module"
-  src="rider.js?v=20270102-zip-fallback">
+<script defer
+  src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js?v=20261008-session2">
 </script>
 
 <script type="module">
@@ -1050,6 +1069,7 @@ window.FareRideRiderSOS = {
 <script type="module" src="summary-fit.js?v=20261028-single-line"></script>
 </body>
 </html>
+
 
 
 

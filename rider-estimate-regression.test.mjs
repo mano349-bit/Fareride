@@ -90,3 +90,26 @@ test('rider estimates a trip between ZIPs 10022 and 11367 with postal-search fal
  assert.match(h.element('msg').textContent,/ZIP-area estimate ready/);
  assert.equal(h.element('requestBtn').disabled,false);
 });
+
+
+test('click immediately shows calculation progress while pricing is pending, then recovers on timeout',async()=>{
+ const h=harness();
+ h.context.getDocFromServer=()=>new Promise(()=>{});
+ h.context.setTimeout=(fn,ms)=>setTimeout(fn,ms===12000?5:ms);
+ const pending=h.element('estimateBtn').onclick();
+ assert.match(h.element('estimateBtn').textContent,/Calculating/);
+ assert.match(h.element('msg').textContent,/pricing/i);
+ await pending;
+ assert.match(h.element('msg').textContent,/pricing.*timed out/i);
+ assert.equal(h.element('estimateBtn').disabled,false);
+ assert.match(h.element('estimateBtn').textContent,/Calculate mileage/);
+ assert.equal(h.element('requestBtn').disabled,true);
+});
+
+test('rider calculator visibly reports startup failures and status next to the button',()=>{
+ const html=fs.readFileSync('rider.html','utf8');
+ assert.match(html,/<button id="estimateBtn" type="button" disabled>/);
+ assert.match(html,/<\/button>\s*<div id="msg" role="status" aria-live="polite">/);
+ assert.match(html,/import\('\.\/rider\.js\?v=[^']+'\)/);
+ assert.match(html,/Calculator could not load/);
+});
