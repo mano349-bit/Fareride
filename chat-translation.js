@@ -3,10 +3,10 @@ import {normalizeLanguage} from './language.js';
 export function messageDisplay(message, ownMessage, locale) {
   const original = String(message.text ?? '');
   const language = normalizeLanguage(locale);
-  if (ownMessage || message.sourceLanguage === language)
+  if (ownMessage || (message.sourceLanguage === language || (message.sourceLanguage === 'iw' && language === 'he')))
     return {text:original, original, status:'original'};
   const translated = message.translations?.[language];
   if (typeof translated === 'string' && translated.trim())
     return {text:translated, original, status:translated === original ? 'original' : 'translated'};
-  return {text:original, original, status:message.translationStatus === 'failed' ? 'failed' : 'pending'};
+  return {text:original, original, status:['failed','complete'].includes(message.translationStatus) ? 'failed' : 'pending'};
 }

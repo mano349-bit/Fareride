@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const {translateMessage} = require('./translation.cjs');
 test('translate to each supported language, with source detection and original unchanged',async()=>{
   const text='Estoy en la entrada';
-  const mock={en:'I am at the entrance',es:text,pt:'Estou na entrada'};
+  const mock={en:'I am at the entrance',es:text,pt:'Estou na entrada',he:'אני בכניסה',fr:'Je suis à l’entrée',ru:'Я у входа',ar:'أنا عند المدخل'};
   const result=await translateMessage(text,async (source,target)=>{assert.equal(source,text);return {text:mock[target],source:'es'};});
   assert.deepEqual(result,{translations:mock,sourceLanguage:'es',translationStatus:'complete'});
 });
 test('provider failure preserves successful translations',async()=>{
-  const result=await translateMessage('Hello',async (_,target)=>{if(target==='pt') throw Error('offline');return {text:target==='en'?'Hello':'Hola',source:'en'};});
+  const result=await translateMessage('Hello',async (_,target)=>{if(target==='pt') throw Error('offline');return {text:({en:'Hello',es:'Hola',he:'שלום',fr:'Bonjour',ru:'Привет',ar:'مرحبا'})[target],source:'en'};});
   assert.equal(result.translationStatus,'failed');
-  assert.deepEqual(result.translations,{en:'Hello',es:'Hola'});
+  assert.deepEqual(result.translations,{en:'Hello',es:'Hola',he:'שלום',fr:'Bonjour',ru:'Привет',ar:'مرحبا'});
 });
 test('bad inputs never reach provider',async()=>{
   for(const input of [null,' ','x'.repeat(2001)]) assert.equal(await translateMessage(input,()=>assert.fail()),null);
@@ -78,7 +78,7 @@ test('assigned riders, drivers and active admins retain the original and all lan
     const f = fixture(options);
     assert.equal(await f.start(), 'complete');
     assert.equal(f.value.text, 'Hello');
-    assert.deepEqual(f.value.translations, {en: 'en', es: 'es', pt: 'pt'});
+    assert.deepEqual(f.value.translations, {en: 'en', es: 'es', pt: 'pt', he:'he',fr:'fr',ru:'ru',ar:'ar'});
     assert.equal(f.value.translationLeaseUntilMs, null);
   }
 });
@@ -88,7 +88,7 @@ test('concurrent and late duplicate events share just one batch', async () => {
   await Promise.all([f.start(), f.start(), f.start()]);
   await f.start();
   assert.equal(f.value.translationStatus, 'complete');
-  assert.deepEqual(f.calls, ['en', 'es', 'pt']);
+  assert.deepEqual(f.calls, ['en', 'es', 'pt', 'he', 'fr', 'ru', 'ar']);
 });
 
 test('a later delivery can recover an expired claim', async () => {
@@ -98,7 +98,7 @@ test('a later delivery can recover an expired claim', async () => {
   assert.equal(f.calls.length, 0);
   f.clock = 201;
   assert.equal(await f.start(), 'complete');
-  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.length, 7);
 });
 
 test('a deleted, changed, recreated or reclaimed message cannot be overwritten', async () => {
@@ -123,8 +123,8 @@ test('only a transiently unavailable target is retried, at most once', async () 
     return {text: lang};
   });
   assert.equal(f.value.translationStatus, 'failed');
-  assert.deepEqual(f.value.translations, {en: 'en', es: 'es'});
-  assert.deepEqual(f.calls.sort(), ['en', 'es', 'es', 'pt', 'pt']);
+  assert.deepEqual(f.value.translations, {en: 'en', es: 'es', he:'he',fr:'fr',ru:'ru',ar:'ar'});
+  assert.deepEqual(f.calls.sort(), ['ar','en', 'es', 'es','fr','he', 'pt', 'pt','ru']);
 });
 
 test('quota and permission failures fall back to the original without repeated charges', async () => {
@@ -134,5 +134,5 @@ test('quota and permission failures fall back to the original without repeated c
   assert.equal(f.value.translationStatus, 'failed');
   assert.equal(f.value.text, 'Hello');
   assert.deepEqual(f.value.translations, {});
-  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.length, 7);
 });
