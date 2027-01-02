@@ -3,6 +3,8 @@ import {createVehiclePicker} from './vehicle-picker.js?v=20261013-regular-vehicl
 import {TOW_PRICING, calculateTowFare} from './tow-pricing.js?v=20261125-admin-tow';
 import { getDocFromServer } from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js';
 import { SERVICES, validateServiceDetails, priceLabel } from './services.js';
+import {countryOptions,createAddressGeocoder} from './address-geocoding.js';
+import {getLanguage,translate} from './language.js';
 /* =========================================================
    FARERIDE MOBILE NETWORK HELPER
    Helps when cellular data briefly drops or changes towers.
@@ -91,6 +93,17 @@ function isBlockingActiveRide() {
 function updateRequestButton(){
   $('requestBtn').disabled = submitting || !estimate || isBlockingActiveRide();
 }
+const countryPicker=$('addressCountry');
+function refreshCountries(){
+ const selected=countryPicker.value;
+ countryPicker.replaceChildren();
+ countryPicker.add(new Option(translate('Worldwide (enter city and country)'),''));
+ for(const {code,name} of countryOptions(getLanguage()))countryPicker.add(new Option(name,code));
+ countryPicker.value=selected;
+}
+refreshCountries();
+window.addEventListener('fareride-language-change',refreshCountries);
+countryPicker.addEventListener('change',invalidateEstimate);
 const vehiclePicker = createVehiclePicker();
 const selectedService = () => document.querySelector('[name="serviceType"]:checked').value;
 function details() {
@@ -105,6 +118,7 @@ function invalidateEstimate() {
   estimateVersion++;
   estimate = null;
   $('summary').hidden = true;
+  $('matchedAddresses').hidden = true;
   $('requestBtn').disabled = true;
   if ($('towEstimateBreakdown')) $('towEstimateBreakdown').hidden = true;
   
@@ -307,65 +321,12 @@ function checkLocalRideStatus() {
 }
 
 
-async function geocode(address) {
-  const airportAliases={lga:'LaGuardia Airport, Queens, New York, United States',jfk:'John F. Kennedy International Airport, Queens, New York, United States'};
-  const airport=airportAliases[address.trim().toLowerCase()];
-  const zipCode = address.trim().match(/^(\d{5})(?:-\d{4})?$/)?.[1];
-  if (zipCode) {
-    try {
-      // Dedicated US ZIP lookup avoids ambiguous or missing postal-area searches.
-      const response = await fareRideFetchWithRetry('https://api.zippopotam.us/us/' + zipCode, {}, 1, 10000);
-      const data = await response.json();
-      const place = data.places?.[0];
-      const lat = Number(place?.latitude), lon = Number(place?.longitude);
-      if (place && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat)<=90 && Math.abs(lon)<=180) return {lat,lon};
-    } catch { /* Keep the existing postal-area lookup as a fallback. */ }
-  }
-
-
-  const url = new URL(
-    'https://nominatim.openstreetmap.org/search'
-  );
-
-  url.searchParams.set(
-    'format',
-    'json'
-  );
-
-  url.searchParams.set(
-    'limit',
-    '1'
-  );
-
-  const zip = address.trim().match(/^(\d{5})(?:-\d{4})?$/);
-  if (zip) {
-    url.searchParams.set('postalcode', zip[1]);
-    url.searchParams.set('countrycodes', 'us');
-  } else {
-    url.searchParams.set('q', airport || address);
-    if(airport)url.searchParams.set('countrycodes','us');
-  }
-
-  const response =
-    await fareRideFetchWithRetry(url);
-
-  const data =
-    await response.json();
-
-  if (!Array.isArray(data) || !data.length) {
-    throw new Error(
-      'Address not found: ' +
-      address
-    );
-  }
-
-  const lat=Number(data[0].lat),lon=Number(data[0].lon);
-  if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw new Error('Location lookup returned invalid coordinates. Retry or use a street address.');
-  if(airport && (lat<40||lat>42||lon< -75||lon> -72))throw new Error('Airport lookup returned an unexpected location. Enter the airport terminal address and retry.');
-  return {lat,lon};
+const geocode=createAddressGeocoder(fareRideFetchWithRetry);
+function showMatchedAddresses(from,to){
+ $('matchedPickup').textContent=from.label;
+ $('matchedDropoff').textContent=to.label;
+ $('matchedAddresses').hidden=false;
 }
-
-
 async function getRoute(from, to) {
   for (const point of [from,to]) {
     if(!Number.isFinite(point.lat)||!Number.isFinite(point.lon)||Math.abs(point.lat)>90||Math.abs(point.lon)>180)throw new Error('Invalid pickup or destination coordinates.');
@@ -424,14 +385,17 @@ async function calculateEstimate() {
       const serviceDetails = details();
       const pickup = $('pickup').value.trim(), dropoff = $('dropoff').value.trim();
       if (!pickup || !dropoff) throw new Error('Enter pickup and destination.');
-      estimate = { pickup, dropoff, serviceType, serviceDetails, pricingStatus: 'quote_required', driverSharePercent: settings.driverSharePercent, pricingSettings: settings, fare: null, miles: null, durationMinutes: null, rideType: serviceType, pickupLocation: null, dropoffLocation: null };
+      const [from,to]=await Promise.all([geocode(pickup,countryPicker.value),geocode(dropoff,countryPicker.value)]);
+      if(version!==estimateVersion)return;
+      showMatchedAddresses(from,to);
+      estimate = { pickup:from.label, dropoff:to.label, serviceType, serviceDetails, pricingStatus: 'quote_required', driverSharePercent: settings.driverSharePercent, pricingSettings: settings, fare: null, miles: null, durationMinutes: null, rideType: serviceType, pickupLocation: null, dropoffLocation: null };
       $('summary').hidden = false;
       $('fare').textContent = 'Quote required';
       $('mileage').textContent = 'Confirmed by provider';
       $('duration').textContent = 'Confirmed by provider';
       $('msg').textContent = 'Details ready. Send your quote request.';
       updateRequestButton();
-    } catch (error) { $('msg').textContent = error.message; }
+    } catch (error) { if(version===estimateVersion)$('msg').textContent=translate(error.message); }
     return;
   }
 
@@ -468,10 +432,11 @@ async function calculateEstimate() {
     if (version !== estimateVersion) return;
     const [from, to] =
       await Promise.all([
-        geocode(pickup),
-        geocode(dropoff)
+        geocode(pickup,countryPicker.value),
+        geocode(dropoff,countryPicker.value)
       ]);
 
+    if(version!==estimateVersion)return;
     const route =
       await getRoute(
         from,
@@ -500,8 +465,8 @@ async function calculateEstimate() {
     estimate = {
       serviceType, serviceDetails, pricingStatus: 'estimated',
       driverSharePercent: settings.driverSharePercent, pricingSettings: settings,
-      pickup,
-      dropoff,
+      pickup:from.label,
+      dropoff:to.label,
 
       pickupLocation: {
         lat: from.lat,
@@ -531,11 +496,12 @@ async function calculateEstimate() {
 
     window.dispatchEvent(new CustomEvent("fareride-pickup-location",{detail:estimate.pickupLocation}));
     showSummary(estimate);
+    showMatchedAddresses(from,to);
     
 
     $('msg').textContent =
-      (/^\d{5}(?:-\d{4})?$/.test(pickup) || /^\d{5}(?:-\d{4})?$/.test(dropoff))
-        ? 'ZIP-area estimate ready. Use street addresses for an exact pickup and destination.'
+      (from.postalOnly || to.postalOnly)
+        ? translate('Postal-area estimate ready. Use street addresses for an exact pickup and destination.')
         : serviceType === 'tow' ? 'Tow estimate ready. Confirm the final price with the tow driver before towing.' : 'Estimate ready.';
 
     estimateInProgress = false;
@@ -548,7 +514,7 @@ async function calculateEstimate() {
     console.error(error);
 
     $('msg').textContent =
-      error.message;
+      translate(error.message);
 
     $('requestBtn').disabled =
       true;
