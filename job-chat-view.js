@@ -37,7 +37,7 @@ export function mountJobChat(host, transport) {
       const at = message.createdAt?.toDate?.();
       const time = document.createElement('small'); time.textContent = message.pending ? t('Sending…') : at ? at.toLocaleString(getLanguage()) : '';
       const view = messageDisplay(message, own || identity.role === 'admin', getLanguage());
-      const text = document.createElement('p'); text.textContent = view.text;
+      const text = document.createElement('p'); text.dir = 'auto'; text.textContent = view.text;
       row.append(author,time,text);
       if (view.status !== 'original') {
         const note = document.createElement('small');
@@ -47,7 +47,7 @@ export function mountJobChat(host, transport) {
           const detail = document.createElement('details');
           detail.open = openOriginals.has(message.id);
           const summary = document.createElement('summary'); summary.textContent = t('Show original');
-          const original = document.createElement('p'); original.textContent = view.original;
+          const original = document.createElement('p'); original.dir = 'auto'; original.textContent = view.original;
           detail.append(summary,original); row.append(detail);
         }
       }
@@ -65,7 +65,7 @@ export function mountJobChat(host, transport) {
     host.querySelector('.job-chat-translation-disclosure').textContent = t('Messages may be translated automatically by Google Cloud.');
     picker.setAttribute('aria-label',t('Choose a job conversation'));
     log.setAttribute('aria-label',t('Job messages'));
-    input.placeholder = t('Type a message…'); retry.textContent = t('Reconnect chat');
+    input.dir = 'auto'; input.placeholder = t('Type a message…'); retry.textContent = t('Reconnect chat');
     setStatus(lastStatus); pickerOptions(); controls();
     if (ready) renderMessages(lastMessages);
   }
