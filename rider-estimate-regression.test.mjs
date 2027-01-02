@@ -113,3 +113,147 @@ test('rider calculator visibly reports startup failures and status next to the b
  assert.match(html,/import\('\.\/rider\.js\?v=[^']+'\)/);
  assert.match(html,/Calculator could not load/);
 });
+
+const never = () => new Promise(() => {});
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const routeResult = () => ({
+  ok: true,
+  json: async () => ({code: 'Ok', routes: [{distance: 8 * 1609.344, duration: 960}]})
+});
+
+function zipTrip(t, lookupRoute) {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const h = harness();
+  h.element('pickup').value = '10022';
+  h.element('dropoff').value = '11367';
+  h.context.fetch = async (input, {signal}) => {
+    const url = new URL(input);
+    if (url.hostname === 'api.zippopotam.us') {
+      const [latitude, longitude] = url.pathname.endsWith('10022') ? [40.76,-73.97] : [40.73,-73.82];
+      return {ok: true, json: async () => ({places: [{latitude, longitude}]})};
+    }
+    h.requests.push(url.hostname);
+    return lookupRoute(url.hostname, signal);
+  };
+  return h;
+}
+
+test('a stalled primary JSON body starts the backup after 2 seconds and releases the button', async t => {
+  let primary;
+  const h = zipTrip(t, (host, signal) => {
+    if (host === 'router.project-osrm.org') {
+      primary = signal;
+      return {ok: true, json: never};
+    }
+    return routeResult();
+  });
+  const pending = h.element('estimateBtn').onclick();
+  await tick();
+  assert.match(h.element('msg').textContent, /Calculating driving route/);
+  t.mock.timers.tick(1999);
+  await tick();
+  assert.deepEqual(h.requests, ['router.project-osrm.org']);
+  t.mock.timers.tick(1);
+  await tick();
+  assert.deepEqual(h.requests, ['router.project-osrm.org', 'routing.openstreetmap.de']);
+  await pending;
+  assert.equal(primary.aborted, true);
+  assert.equal(h.element('mileage').textContent, '8.00 miles');
+  assert.equal(h.element('duration').textContent, '16 min');
+  assert.equal(h.element('estimateBtn').disabled, false);
+  assert.equal(h.element('requestBtn').disabled, false);
+});
+
+test('unresponsive fetch and body both time out, allow retry and cannot replace a fresh fare', async t => {
+  let finishLate;
+  const h = zipTrip(t, host => host === 'router.project-osrm.org'
+    ? new Promise(resolve => { finishLate = resolve; })
+    : {ok: true, json: never});
+  const pending = h.calculate();
+  await tick();
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.match(h.element('msg').textContent, /backup/i);
+  t.mock.timers.tick(7000);
+  await tick();
+  assert.equal(h.element('estimateBtn').disabled, false);
+  await pending;
+  assert.match(h.element('msg').textContent, /try again/i);
+  assert.equal(h.element('requestBtn').disabled, true);
+  assert.equal(h.element('summary').hidden, true);
+  assert.equal(h.state('estimate'), null);
+  const fetch = h.context.fetch;
+  h.context.fetch = (url, opts) => String(url).includes('/route/') ? Promise.resolve(routeResult()) : fetch(url, opts);
+  await h.element('estimateBtn').onclick();
+  finishLate({ok: true, json: async () => ({code: 'Ok', routes: [{distance: 20, duration: 1}]})});
+  await tick();
+  assert.equal(h.element('mileage').textContent, '8.00 miles');
+  assert.equal(h.element('requestBtn').disabled, false);
+});
+
+test('editing a pending route cancels it without a delayed backup or stale status', async t => {
+  let primary;
+  const h = zipTrip(t, (_, signal) => { primary = signal; return never(); });
+  const pending = h.calculate();
+  await tick();
+  h.element('dropoff').value = '11368';
+  h.element('rideForm').handlers.input();
+  assert.equal(primary.aborted, true);
+  t.mock.timers.tick(10000);
+  await tick();
+  await pending;
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.element('msg').textContent, '');
+  assert.equal(h.element('estimateBtn').disabled, false);
+  assert.equal(h.element('requestBtn').disabled, true);
+});
+
+test('invalid primary data immediately tries a backup but never prices an invalid route', async t => {
+  const h = zipTrip(t, host => ({ok: true, json: async () => host === 'router.project-osrm.org'
+    ? {code: 'Ok', routes: [{distance: -1, duration: 1}]}
+    : {code: 'NoRoute'}}));
+  await h.calculate();
+  assert.equal(h.requests.length, 2);
+  assert.match(h.element('msg').textContent, /No driving route/);
+  assert.equal(h.element('requestBtn').disabled, true);
+  assert.equal(h.element('estimateBtn').disabled, false);
+});
+
+test('stalled ZIP body falls through to postal lookup and fast routing uses only one host', async t => {
+  const h = zipTrip(t, routeResult);
+  const fetch = h.context.fetch;
+  h.context.fetch = async (input, opts) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('10022')) return {ok: true, json: never};
+    if (url.searchParams.get('postalcode') === '10022') return {ok: true, json: async () => [{lat: 40.76, lon: -73.97}]};
+    return fetch(input, opts);
+  };
+  const pending = h.calculate();
+  await tick();
+  t.mock.timers.tick(4000);
+  await tick();
+  assert.equal(h.element('requestBtn').disabled, false);
+  await pending;
+  t.mock.timers.tick(10000);
+  await tick();
+  assert.deepEqual(h.requests, ['router.project-osrm.org']);
+});
+
+test('the primary can still win while the backup is pending', async t => {
+  let finishPrimary, backup;
+  const h = zipTrip(t, (host, signal) => {
+    if (host === 'router.project-osrm.org') return new Promise(resolve => { finishPrimary = resolve; });
+    backup = signal;
+    return never();
+  });
+  const pending = h.calculate();
+  await tick();
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.equal(backup.aborted, false);
+  finishPrimary(routeResult());
+  await pending;
+  assert.equal(backup.aborted, true);
+  assert.equal(h.element('mileage').textContent, '8.00 miles');
+  assert.equal(h.element('requestBtn').disabled, false);
+});

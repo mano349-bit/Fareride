@@ -829,7 +829,7 @@ main .rider-feedback button {
   const warning = setTimeout(() => {
     if (loading) message.textContent = 'Calculator is taking longer to load. Check your connection or refresh the page.';
   }, 12000);
-  import('./rider.js?v=20270102-calculator-ready').then(() => {
+  import('./rider.js?v=20270102-route-timeout').then(() => {
     loading = false;
     clearTimeout(warning);
     if (message.textContent.startsWith('Loading FareRide calculator') || message.textContent.startsWith('Calculator is taking longer')) message.textContent = '';

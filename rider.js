@@ -3,42 +3,27 @@ import {createVehiclePicker} from './vehicle-picker.js?v=20261013-regular-vehicl
 import {TOW_PRICING, calculateTowFare} from './tow-pricing.js?v=20261125-admin-tow';
 import { getDocFromServer } from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js';
 import { SERVICES, validateServiceDetails, priceLabel } from './services.js';
-/* =========================================================
-   FARERIDE MOBILE NETWORK HELPER
-   Helps when cellular data briefly drops or changes towers.
-========================================================= */
-async function fareRideFetchWithRetry(resource, options = {}, attempts = 3, timeoutMs = 30000) {
-  let lastError;
-
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const response = await fetch(resource, {
-        ...options,
-        signal: controller.signal,
-        cache: "no-store"
-      });
-
-      clearTimeout(timer);
-
-      if (!response.ok) {
-        throw new Error(`Network request failed (${response.status})`);
-      }
-
-      return response;
-    } catch (error) {
-      clearTimeout(timer);
-      lastError = error;
-
-      if (attempt < attempts) {
-        await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
-      }
-    }
+// Keep the timeout active through the response body. Some mobile connections
+// deliver headers and then stop, even before fetch notices an abort.
+async function fetchMapJson(resource, signal, timeoutMs = 4000) {
+  if (signal?.aborted) throw new Error('Calculation cancelled.');
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal?.addEventListener('abort', stop, {once: true});
+  const timer = timeoutMs ? setTimeout(stop, timeoutMs) : null;
+  try {
+    const stopped = new Promise((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(new Error('Map lookup timed out. Please try again.')), {once: true});
+    });
+    const result = fetch(resource, {signal: controller.signal, cache: 'no-store'}).then(response => {
+      if (!response.ok) throw new Error('Map service unavailable. Please try again.');
+      return response.json();
+    });
+    return await Promise.race([result, stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
-
-  throw lastError || new Error("Network request failed");
 }
 
 window.addEventListener("online", () => {
@@ -81,6 +66,7 @@ let estimateVersion = 0;
 let submitting = false;
 let bookingDraft = false;
 let estimateInProgress = false;
+let mapRequests = null;
 let activeRide = null;
 function isBlockingActiveRide() {
   return Boolean(
@@ -111,6 +97,9 @@ function setEstimateBusy(busy) {
 }
 function invalidateEstimate() {
   bookingDraft = true;
+  mapRequests?.abort();
+  mapRequests = null;
+  if (estimateInProgress || estimate) $('msg').textContent = '';
   setEstimateBusy(false);
   estimateVersion++;
   estimate = null;
@@ -323,15 +312,14 @@ function checkLocalRideStatus() {
 }
 
 
-async function geocode(address) {
+async function geocode(address, signal) {
   const airportAliases={lga:'LaGuardia Airport, Queens, New York, United States',jfk:'John F. Kennedy International Airport, Queens, New York, United States'};
   const airport=airportAliases[address.trim().toLowerCase()];
   const zipCode = address.trim().match(/^(\d{5})(?:-\d{4})?$/)?.[1];
   if (zipCode) {
     try {
       // Dedicated US ZIP lookup avoids ambiguous or missing postal-area searches.
-      const response = await fareRideFetchWithRetry('https://api.zippopotam.us/us/' + zipCode, {}, 1, 10000);
-      const data = await response.json();
+      const data = await fetchMapJson('https://api.zippopotam.us/us/' + zipCode, signal);
       const place = data.places?.[0];
       const lat = Number(place?.latitude), lon = Number(place?.longitude);
       if (place && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat)<=90 && Math.abs(lon)<=180) return {lat,lon};
@@ -367,22 +355,25 @@ async function geocode(address) {
     // Some postal areas are missing from structured search. Retry using a
     // country-qualified free-text query, without falling back to another country.
     try {
-      const response = await fareRideFetchWithRetry(url, {}, 1, 10000);
-      data = await response.json();
+      data = await fetchMapJson(url, signal);
     } catch { /* Try the alternate US ZIP query. */ }
     if (!Array.isArray(data) || !data.length) {
       url.searchParams.delete('postalcode');
       url.searchParams.set('q', zip[1] + ', United States');
       try {
-        const response = await fareRideFetchWithRetry(url, {}, 1, 10000);
-        data = await response.json();
+        data = await fetchMapJson(url, signal);
       } catch {
         throw new Error('ZIP lookup unavailable for ' + zip[1] + '. Retry or enter a city and street address.');
       }
     }
   } else {
-    const response = await fareRideFetchWithRetry(url);
-    data = await response.json();
+    try {
+      data = await fetchMapJson(url, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      data = await fetchMapJson(url, signal);
+    }
   }
 
   if (!Array.isArray(data) || !data.length) {
@@ -399,23 +390,52 @@ async function geocode(address) {
 }
 
 
-async function getRoute(from, to) {
+async function getRoute(from, to, requests = new AbortController(), onBackup) {
   for (const point of [from,to]) {
     if(!Number.isFinite(point.lat)||!Number.isFinite(point.lon)||Math.abs(point.lat)>90||Math.abs(point.lon)>180)throw new Error('Invalid pickup or destination coordinates.');
   }
   const coordinates=`${from.lon},${from.lat};${to.lon},${to.lat}`;
-  const providers=['https://router.project-osrm.org/route/v1/driving/','https://routing.openstreetmap.de/routed-car/route/v1/driving/'];
-  let noRoute=false;
-  for(let index=0;index<providers.length;index++){
-    try {
-      const response=await fareRideFetchWithRetry(providers[index]+coordinates+'?overview=false&steps=false&alternatives=false',{},1,20000);
-      const data=await response.json(),route=data.routes?.[0];
-      if(data.code==='NoRoute'){noRoute=true;continue;}
-      if(data.code!=='Ok'||!route||!Number.isFinite(route.distance)||!Number.isFinite(route.duration)||route.distance<0||route.duration<0)continue;
-      return route;
-    } catch { /* A busy public route service must not prevent a second real route lookup. */ }
+  const query = coordinates + '?overview=false&steps=false&alternatives=false';
+  const backupDelay = 2000;
+  const {signal} = requests;
+  let noRoute = false;
+
+  async function lookup(base) {
+    // The two routes share one deadline, including partial response bodies.
+    const data = await fetchMapJson(base + query, signal, null);
+    const route = data?.routes?.[0];
+    if (data?.code === 'NoRoute') noRoute = true;
+    if (data?.code !== 'Ok' || !Number.isFinite(route?.distance) || route.distance < 0 ||
+        !Number.isFinite(route.duration) || route.duration < 0) {
+      throw new Error('Invalid driving route.');
+    }
+    return route;
   }
-  throw new Error(noRoute?'No driving route found. Check the pickup and destination addresses.':'Route services are busy or unreachable. Retry shortly; no fare or mileage has been invented.');
+
+  // Give the primary a head start. On failure or delay, keep the first valid
+  // driving route from either provider within the same time budget.
+  const deadline = setTimeout(() => requests.abort(), 9000);
+  const primary = lookup('https://router.project-osrm.org/route/v1/driving/');
+  let timer;
+  try {
+    const early = await Promise.race([
+      primary.catch(() => null),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), backupDelay); })
+    ]);
+    if (early) return early;
+    if (signal?.aborted) throw new Error('Calculation cancelled.');
+    onBackup?.();
+    const backup = lookup('https://routing.openstreetmap.de/routed-car/route/v1/driving/');
+    return await Promise.any([primary, backup]);
+  } catch {
+    throw new Error(noRoute
+      ? 'No driving route found. Check the pickup and destination addresses.'
+      : 'Route services are busy or unreachable. Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(deadline);
+    requests.abort();
+  }
 }
 
 
@@ -497,27 +517,26 @@ async function calculateEstimate() {
   setEstimateBusy(true);
   $('msg').textContent = 'Checking FareRide pricing…';
 
-  $('requestBtn').disabled =
-    true;
+  $('requestBtn').disabled = true;
+  const requests = new AbortController();
+  mapRequests = requests;
 
   try {
-
     const settings = await getSettings();
     if (version !== estimateVersion) return;
     $('msg').textContent = 'Looking up pickup and destination…';
     const [from, to] =
       await Promise.all([
-        geocode(pickup),
-        geocode(dropoff)
+        geocode(pickup, requests.signal),
+        geocode(dropoff, requests.signal)
       ]);
 
     if (version !== estimateVersion) return;
     $('msg').textContent = 'Calculating driving route…';
-    const route =
-      await getRoute(
-        from,
-        to
-      );
+    const route = await getRoute(from, to, requests, () => {
+      if (version === estimateVersion) $('msg').textContent = 'Trying a backup route service…';
+    });
+    if (version !== estimateVersion) return;
 
     const miles =
       route.distance /
@@ -579,20 +598,18 @@ async function calculateEstimate() {
         ? 'ZIP-area estimate ready. Use street addresses for an exact pickup and destination.'
         : serviceType === 'tow' ? 'Tow estimate ready. Confirm the final price with the tow driver before towing.' : 'Estimate ready.';
 
-    setEstimateBusy(false);
     updateRequestButton();
-
   } catch (error) {
-
     if (version !== estimateVersion) return;
-    setEstimateBusy(false);
     console.error(error);
-
-    $('msg').textContent =
-      error.message || 'Calculation failed. Please try again.';
-
-    $('requestBtn').disabled =
-      true;
+    estimate = null;
+    $('summary').hidden = true;
+    $('msg').textContent = error.message || 'Calculation failed. Please try again.';
+    $('requestBtn').disabled = true;
+  } finally {
+    requests.abort();
+    if (mapRequests === requests) mapRequests = null;
+    if (version === estimateVersion) setEstimateBusy(false);
   }
 }
 

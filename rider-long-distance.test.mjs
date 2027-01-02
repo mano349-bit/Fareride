@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
 function harness(fetch){
- const source=fs.readFileSync('rider.js','utf8');const context=vm.createContext({URL,Number,console,fareRideFetchWithRetry:fetch});
+ const source=fs.readFileSync('rider.js','utf8');const context=vm.createContext({URL,Number,console,setTimeout,clearTimeout,AbortController,fetchMapJson:async url=>(await fetch(url)).json()});
  vm.runInContext(source.slice(source.indexOf('async function geocode('),source.indexOf('\n\nfunction calculateFare(')),context);return context;
 }
 const ny={lat:40.7588,lon:-73.968},fl={lat:25.9338,lon:-80.1438};
