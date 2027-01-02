@@ -35,7 +35,7 @@ test('untranslated messages always preserve original and never pretend to transl
 
 import {strings} from './language-strings.js';
 test('all existing UI labels have translations in all seven languages',()=>{
-  assert.equal(Object.keys(strings).length,224);
+  assert.equal(Object.keys(strings).length,233);
   for (const [source, row] of Object.entries(strings)) for(const locale of LANGUAGES.filter(x=>x!=='en')) assert.ok(row[locale]?.trim(), source+' '+locale);
   assert.equal(translate('Send message','he'),'שלח הודעה');
   assert.equal(translate('Send message','fr'),'Envoyer un message');
