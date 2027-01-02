@@ -65,3 +65,28 @@ test('airport aliases reject a geocoder result outside the New York region',asyn
 });
 
 test('admin rates drive new estimates and save the commission in the draft',async()=>{const h=harness();h.setRates({baseFare:5,perMile:3,comfortMultiplier:1.25,xlMultiplier:1.5,driverSharePercent:80});await h.calculate();assert.equal(h.element('fare').textContent,'$40.88');assert.equal(h.state('estimate.driverSharePercent'),80);});
+
+
+test('rider estimates a trip between ZIPs 10022 and 11367 with postal-search fallback',async()=>{
+ const h=harness();
+ h.element('pickup').value='10022';h.element('dropoff').value='11367';
+ const fixtures={'10022':{lat:'40.76',lon:'-73.97'},'11367':{lat:'40.73',lon:'-73.82'}};
+ h.context.fetch=async input=>{
+  const url=new URL(input);h.requests.push(url.toString());
+  if(url.hostname==='api.zippopotam.us') return {ok:false,status:503};
+  if(url.hostname.includes('nominatim')){
+   if(url.searchParams.has('postalcode'))return {ok:true,json:async()=>[]};
+   assert.equal(url.searchParams.get('countrycodes'),'us');
+   const zip=url.searchParams.get('q')?.match(/^\d{5}/)?.[0];
+   return {ok:true,json:async()=>fixtures[zip]?[fixtures[zip]]:[]};
+  }
+  assert(url.pathname.includes('-73.97,40.76;-73.82,40.73'));
+  return {ok:true,json:async()=>({code:'Ok',routes:[{distance:10*1609.344,duration:1800}]})};
+ };
+ await h.calculate();
+ assert.equal(h.element('mileage').textContent,'10.00 miles');
+ assert.equal(h.element('duration').textContent,'30 min');
+ assert.equal(h.element('fare').textContent,'$26.00');
+ assert.match(h.element('msg').textContent,/ZIP-area estimate ready/);
+ assert.equal(h.element('requestBtn').disabled,false);
+});

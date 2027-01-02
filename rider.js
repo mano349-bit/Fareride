@@ -346,11 +346,28 @@ async function geocode(address) {
     if(airport)url.searchParams.set('countrycodes','us');
   }
 
-  const response =
-    await fareRideFetchWithRetry(url);
-
-  const data =
-    await response.json();
+  let data;
+  if (zip) {
+    // Some postal areas are missing from structured search. Retry using a
+    // country-qualified free-text query, without falling back to another country.
+    try {
+      const response = await fareRideFetchWithRetry(url, {}, 1, 10000);
+      data = await response.json();
+    } catch { /* Try the alternate US ZIP query. */ }
+    if (!Array.isArray(data) || !data.length) {
+      url.searchParams.delete('postalcode');
+      url.searchParams.set('q', zip[1] + ', United States');
+      try {
+        const response = await fareRideFetchWithRetry(url, {}, 1, 10000);
+        data = await response.json();
+      } catch {
+        throw new Error('ZIP lookup unavailable for ' + zip[1] + '. Retry or enter a city and street address.');
+      }
+    }
+  } else {
+    const response = await fareRideFetchWithRetry(url);
+    data = await response.json();
+  }
 
   if (!Array.isArray(data) || !data.length) {
     throw new Error(
@@ -777,3 +794,4 @@ window.addEventListener('fareride-ride-restored',event=>{
 });
 
 window.addEventListener('fareride-clear-trip',()=>{activeRide=null;updateRequestButton();});
+
